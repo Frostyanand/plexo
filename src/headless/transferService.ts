@@ -109,6 +109,7 @@ export class TransferService extends EventEmitter {
   readonly telegram: TelegramServiceApi
   private bindingSupportedCache: Promise<boolean> | null = null
   private initialized: Promise<void>
+  private readonly activeDownloadLeased = new Set<string>()
 
   constructor(
     private readonly options: {
@@ -178,18 +179,21 @@ export class TransferService extends EventEmitter {
       const update = args[0] as DownloadUpdate | undefined
       if (update?.state) {
         const st = update.state
-        if (st.status === 'downloading') {
+        if (st.status === 'downloading' && !this.activeDownloadLeased.has(st.id)) {
+          this.activeDownloadLeased.add(st.id)
           void this.options.coreClient?.acquireJobLease({
             jobId: st.id,
             direction: 'download',
             kind: st.kind
           })
         } else if (
-          st.status === 'paused' ||
-          st.status === 'completed' ||
-          st.status === 'error' ||
-          st.status === 'cancelled'
+          (st.status === 'paused' ||
+            st.status === 'completed' ||
+            st.status === 'error' ||
+            st.status === 'cancelled') &&
+          this.activeDownloadLeased.has(st.id)
         ) {
+          this.activeDownloadLeased.delete(st.id)
           void this.options.coreClient?.releaseJobLease(st.id)
         }
         this.emit('event', { type: 'download:updated', data: update })

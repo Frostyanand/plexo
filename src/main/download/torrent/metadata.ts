@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type WebTorrent from 'webtorrent'
 import type { MagnetCheckStatus, ProbeResult } from '../../../shared/types'
+import { esmImport, isElectron } from '../../electronRuntime'
 import { testKnobs } from '../../testKnobs'
 import { createClient } from './engine'
 import { safeTorrentPaths } from './paths'
@@ -33,7 +34,9 @@ function remember(infoHash: string, torrentFile: Uint8Array): void {
 
 /** What a .torrent holds, as a probe result — once its paths are known to be safe to write. */
 export async function describeTorrent(torrentFile: Uint8Array, link: string): Promise<ProbeResult> {
-  const { default: parseTorrent } = await import('parse-torrent')
+  const { default: parseTorrent } = await (isElectron
+    ? import('parse-torrent')
+    : esmImport<typeof import('parse-torrent')>('parse-torrent'))
   const parsed = await parseTorrent(torrentFile).catch((error: unknown) => {
     // parse-torrent's check for the v1 piece hashes, which a v2-only torrent doesn't have.
     if (error instanceof Error && error.message.endsWith('info.pieces')) throw new Error(V2_ONLY)
@@ -116,7 +119,9 @@ function tellStatus(status: MagnetCheckStatus): void {
 
 /** A magnet link's .torrent, from whichever of its peers answers first. */
 export async function fetchMagnetMetadata(magnet: string): Promise<Uint8Array> {
-  const { default: parseTorrent } = await import('parse-torrent')
+  const { default: parseTorrent } = await (isElectron
+    ? import('parse-torrent')
+    : esmImport<typeof import('parse-torrent')>('parse-torrent'))
   const { infoHash, announce, peerAddresses, xs } = await parseTorrent(magnet).catch(() => {
     throw new Error('This magnet link isn’t valid')
   })

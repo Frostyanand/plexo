@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 export const isElectron = Boolean(process.versions.electron)
 
@@ -66,6 +68,7 @@ interface ElectronModuleSubset {
   shell: {
     showItemInFolder(fullPath: string): void
     openPath(fullPath: string): Promise<string>
+    trashItem(fullPath: string): Promise<void>
   }
   nativeTheme: {
     shouldUseDarkColors: boolean
@@ -90,6 +93,43 @@ function repoRoot(): string {
 }
 
 let cachedVersion: string | null = null
+export function esmImport<T = unknown>(pkg: string): Promise<T> {
+  const pkgDir = join(repoRoot(), 'node_modules', pkg)
+  const pkgJsonPath = join(pkgDir, 'package.json')
+  let entry = 'index.js'
+  if (existsSync(pkgJsonPath)) {
+    try {
+      const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
+        main?: string
+        module?: string
+        exports?: unknown
+      }
+      const exp = pkgJson.exports as Record<string, unknown> | string | undefined
+      if (typeof exp === 'string') {
+        entry = exp
+      } else if (exp && typeof exp === 'object') {
+        const dot = (exp['.'] ?? exp) as Record<string, unknown> | string
+        if (typeof dot === 'string') entry = dot
+        else if (dot && typeof dot === 'object') {
+          const imp = dot['import'] ?? dot['default']
+          if (typeof imp === 'string') entry = imp
+          else if (imp && typeof imp === 'object') {
+            const nested = (imp as Record<string, unknown>)['default']
+            if (typeof nested === 'string') entry = nested
+          }
+        }
+      } else if (typeof pkgJson.module === 'string') {
+        entry = pkgJson.module
+      } else if (typeof pkgJson.main === 'string') {
+        entry = pkgJson.main
+      }
+    } catch {
+      // Fallback to index.js
+    }
+  }
+  const url = pathToFileURL(resolve(pkgDir, entry)).href
+  return (new Function('u', 'return import(u)') as (u: string) => Promise<T>)(url)
+}
 function readPackageVersion(): string {
   if (cachedVersion) return cachedVersion
   try {
@@ -211,7 +251,10 @@ export const runtimeShell: ElectronModuleSubset['shell'] = isElectron
   ? loadElectron().shell
   : {
       showItemInFolder: () => {},
-      openPath: async () => ''
+      openPath: async () => '',
+      trashItem: async (fullPath: string) => {
+        await rm(fullPath, { recursive: true, force: true })
+      }
     }
 
 export const runtimeNativeTheme: ElectronModuleSubset['nativeTheme'] = isElectron

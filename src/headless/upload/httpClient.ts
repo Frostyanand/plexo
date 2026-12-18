@@ -29,7 +29,7 @@ export class RoutedHttpPool {
     private readonly lookupNetwork: (id: string) => NetworkInterfaceInfo | undefined,
     private readonly lookupProxy: (id: string) => ProxyConfig | undefined,
     private readonly timeoutMs = 45_000,
-    private readonly connectTimeoutMs = 15_000
+    private readonly connectTimeoutMs = 8_000
   ) {}
 
   connectionFor(networkId: string): StreamConnection {

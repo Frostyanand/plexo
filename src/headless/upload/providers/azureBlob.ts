@@ -83,7 +83,10 @@ export async function runAzureBlobUpload(
         },
         signal: ctx.signal,
         throttle: (b) => ctx.throttleUpload(nic, b),
-        onBytesWritten: (delta) => ctx.onBytesUploaded(streamId, nic, delta)
+        onBytesWritten: (delta) => {
+          part.bytesUploaded += delta
+          ctx.onBytesUploaded(streamId, nic, delta)
+        }
       })
       throwIfBadStatus(res)
     })

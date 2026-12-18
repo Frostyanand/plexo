@@ -1,5 +1,5 @@
 import { rmdir } from 'node:fs/promises'
-import { shell } from 'electron'
+import { runtimeShell as shell } from '../electronRuntime'
 import type { DownloadState, FinishedDownload } from '../../shared/types'
 import { ownedTorrentFiles } from './torrent/ownedFiles'
 

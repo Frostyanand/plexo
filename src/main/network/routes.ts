@@ -1,4 +1,4 @@
-import { lookup } from 'node:dns/promises'
+import { lookup, Resolver } from 'node:dns/promises'
 import {
   Agent as HttpAgent,
   request as httpRequest,
@@ -31,14 +31,75 @@ export function targetHost(target: URL): string {
   return target.hostname.replace(/^\[|\]$/g, '')
 }
 
+const DNS_CACHE_TTL_MS = 30_000
+const OS_DNS_GRACE_MS = 1_200
+const dnsCache = new Map<string, { addresses: RemoteAddress[]; expiresAt: number }>()
+const dnsInFlight = new Map<string, Promise<RemoteAddress[]>>()
+
+async function publicDnsFallback(name: string): Promise<RemoteAddress[]> {
+  const resolver = new Resolver({ timeout: 2_500, tries: 1 })
+  resolver.setServers(['1.1.1.1', '8.8.8.8'])
+  const [v4, v6] = await Promise.allSettled([resolver.resolve4(name), resolver.resolve6(name)])
+  const out: RemoteAddress[] = []
+  if (v4.status === 'fulfilled') {
+    for (const address of v4.value) out.push({ address, family: 4 })
+  }
+  if (v6.status === 'fulfilled') {
+    for (const address of v6.value) out.push({ address, family: 6 })
+  }
+  if (out.length === 0) throw new Error(`DNS fallback failed for ${name}`)
+  return out
+}
+
+async function cachedSystemLookup(name: string): Promise<RemoteAddress[]> {
+  const now = Date.now()
+  const hit = dnsCache.get(name)
+  if (hit && hit.expiresAt > now) return hit.addresses
+  const existing = dnsInFlight.get(name)
+  if (existing) return existing
+
+  const task = (async (): Promise<RemoteAddress[]> => {
+    const sysPromise = lookup(name, { all: true, order: 'verbatim' }) as Promise<RemoteAddress[]>
+    let graceTimer: NodeJS.Timeout | undefined
+    const fallbackPromise = new Promise<RemoteAddress[]>((resolve, reject) => {
+      graceTimer = setTimeout(() => {
+        publicDnsFallback(name).then(resolve, reject)
+      }, OS_DNS_GRACE_MS)
+      graceTimer.unref()
+    })
+
+    try {
+      // Avoid hanging on a lower-metric dead NIC DNS server if OS lookup stalls past 1.2s.
+      const addresses = await Promise.any([
+        sysPromise.then((res) => {
+          clearTimeout(graceTimer)
+          return res
+        }),
+        fallbackPromise
+      ])
+      if (addresses.length > 0) {
+        dnsCache.set(name, { addresses, expiresAt: Date.now() + DNS_CACHE_TTL_MS })
+      }
+      return addresses
+    } catch {
+      return await sysPromise
+    } finally {
+      clearTimeout(graceTimer)
+      dnsInFlight.delete(name)
+    }
+  })()
+
+  dnsInFlight.set(name, task)
+  return task
+}
+
 async function resolveTarget(
   host: string,
-  resolveHost: ResolveHost = async (name) =>
-    (await lookup(name, { all: true, order: 'verbatim' })) as RemoteAddress[]
+  resolveHost?: ResolveHost
 ): Promise<RemoteAddress[]> {
   const literalFamily = isIP(host)
   if (literalFamily) return [{ address: host, family: literalFamily as IpFamily }]
-  return resolveHost(host)
+  return resolveHost ? resolveHost(host) : cachedSystemLookup(host)
 }
 
 /** Preserve DNS and OS address order; each route always has matching IP families. */

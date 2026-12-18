@@ -78,7 +78,10 @@ export async function runS3Upload(ctx: UploadContext, pool: RoutedHttpPool): Pro
         headers: ctx.request.headers,
         signal: ctx.signal,
         throttle: (b) => ctx.throttleUpload(nic, b),
-        onBytesWritten: (delta) => ctx.onBytesUploaded(streamId, nic, delta)
+        onBytesWritten: (delta) => {
+          part.bytesUploaded += delta
+          ctx.onBytesUploaded(streamId, nic, delta)
+        }
       })
       throwIfBadStatus(res)
       part.etag = res.headers['etag']?.replace(/^"|"$/g, '')
@@ -240,7 +243,10 @@ export async function runS3Upload(ctx: UploadContext, pool: RoutedHttpPool): Pro
         headers,
         signal: ctx.signal,
         throttle: (b) => ctx.throttleUpload(nic, b),
-        onBytesWritten: (delta) => ctx.onBytesUploaded(streamId, nic, delta)
+        onBytesWritten: (delta) => {
+          part.bytesUploaded += delta
+          ctx.onBytesUploaded(streamId, nic, delta)
+        }
       })
       throwIfBadStatus(res)
       part.etag = res.headers['etag']?.replace(/^"|"$/g, '')

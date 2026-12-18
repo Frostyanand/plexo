@@ -54,6 +54,7 @@ export async function runSingleStreamUpload(
     const part = ctx.checkpoint.parts[fileIndex]
     if (part.status === 'completed') return
 
+    part.bytesUploaded = 0
     ctx.onStreamUpdate({
       id: streamId,
       interfaceId: nic,

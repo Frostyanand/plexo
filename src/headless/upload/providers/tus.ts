@@ -8,6 +8,7 @@ import {
   MIB,
   runFilesAcrossNetworks,
   runParallelPartQueue,
+  runWithNetworkFallback,
   throwIfBadStatus
 } from './common'
 
@@ -47,14 +48,18 @@ export async function runTusUpload(ctx: UploadContext, pool: RoutedHttpPool): Pr
   }
 
   let supportsConcat = cfg['parallelConcat'] === true
+  let healthyControlNic: string | undefined
   if (cfg['parallelConcat'] !== false) {
     try {
-      const optRes = await pool.send(metaNic(), endpoint, {
-        method: 'OPTIONS',
-        headers: baseHeaders,
-        signal: ctx.signal
-      })
-      const ext = optRes.headers['tus-extension'] ?? ''
+      const probed = await runWithNetworkFallback(ctx, (nicId) =>
+        pool.send(nicId, endpoint, {
+          method: 'OPTIONS',
+          headers: baseHeaders,
+          signal: ctx.signal
+        })
+      )
+      healthyControlNic = probed.networkId
+      const ext = probed.result.headers['tus-extension'] ?? ''
       if (/\bconcatenation\b/i.test(ext)) supportsConcat = true
     } catch {
       // Proceed with sequential PATCH fallback
@@ -66,7 +71,7 @@ export async function runTusUpload(ctx: UploadContext, pool: RoutedHttpPool): Pr
 
   const uploadOne = async (fileIndex: number, preferredNic?: string): Promise<void> => {
     const file = ctx.files[fileIndex]
-    const nic = preferredNic ?? metaNic()
+    const nic = preferredNic ?? healthyControlNic ?? metaNic()
 
     if (supportsConcat && file.sizeBytes > partSize && ctx.getEnabledNetworks().length >= 1) {
       let parts = ctx.checkpoint.parts.filter((p) => p.fileIndex === fileIndex)
@@ -111,7 +116,10 @@ export async function runTusUpload(ctx: UploadContext, pool: RoutedHttpPool): Pr
             },
             signal: ctx.signal,
             throttle: (b) => ctx.throttleUpload(workerNic, b),
-            onBytesWritten: (delta) => ctx.onBytesUploaded(streamId, workerNic, delta)
+            onBytesWritten: (delta) => {
+              part.bytesUploaded += delta
+              ctx.onBytesUploaded(streamId, workerNic, delta)
+            }
           }
         )
         throwIfBadStatus(patchRes)
@@ -126,17 +134,22 @@ export async function runTusUpload(ctx: UploadContext, pool: RoutedHttpPool): Pr
         .sort((a, b) => a.partNumber - b.partNumber)
         .map((p) => p.partialUrl!)
         .join(' ')
-      const finalRes = await pool.send(metaNic(), endpoint, {
-        method: 'POST',
-        headers: {
-          ...baseHeaders,
-          'Upload-Concat': `final;${concatList}`,
-          'Upload-Metadata': finalMeta,
-          'Content-Length': '0'
-        },
-        body: Buffer.alloc(0),
-        signal: ctx.signal
-      })
+      const { result: finalRes } = await runWithNetworkFallback(
+        ctx,
+        (nicId) =>
+          pool.send(nicId, endpoint, {
+            method: 'POST',
+            headers: {
+              ...baseHeaders,
+              'Upload-Concat': `final;${concatList}`,
+              'Upload-Metadata': finalMeta,
+              'Content-Length': '0'
+            },
+            body: Buffer.alloc(0),
+            signal: ctx.signal
+          }),
+        healthyControlNic
+      )
       throwIfBadStatus(finalRes)
       const finalLoc = finalRes.headers['location']
         ? new URL(finalRes.headers['location'], endpoint).toString()

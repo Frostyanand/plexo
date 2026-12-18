@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type WebTorrent from 'webtorrent'
 import type { ClientOptions, Store, StoreOptions } from 'webtorrent'
+import { esmImport, isElectron } from '../../electronRuntime'
 import { testKnobs } from '../../testKnobs'
 
 // The only file that loads webtorrent. It's ESM-only and main is bundled as CommonJS, so it comes
@@ -8,7 +9,9 @@ import { testKnobs } from '../../testKnobs'
 let loaded: Promise<typeof WebTorrent> | null = null
 
 function loadWebTorrent(): Promise<typeof WebTorrent> {
-  loaded ??= import('webtorrent').then((module) => module.default)
+  loaded ??= (
+    isElectron ? import('webtorrent') : esmImport<{ default: typeof WebTorrent }>('webtorrent')
+  ).then((module) => module.default)
   return loaded
 }
 
@@ -16,7 +19,11 @@ let peerIdParser: Promise<(peerId: string) => string | null> | null = null
 
 /** Names the client a peer runs from its peer id ("qBittorrent 4.6.2"), or null when unknown. */
 export function loadClientNamer(): Promise<(peerId: string) => string | null> {
-  peerIdParser ??= import('bittorrent-peerid').then(({ default: peerid }) => (peerId) => {
+  peerIdParser ??= (
+    isElectron
+      ? import('bittorrent-peerid')
+      : esmImport<typeof import('bittorrent-peerid')>('bittorrent-peerid')
+  ).then(({ default: peerid }) => (peerId) => {
     try {
       const { client, version } = peerid(peerId)
       return client === 'unknown' ? null : [client, version].filter(Boolean).join(' ')
@@ -31,7 +38,9 @@ let bencodeDecoder: Promise<(data: Uint8Array) => unknown> | null = null
 
 /** Checks whether a .torrent file is marked private (BEP 27). */
 export async function isTorrentPrivate(torrentFile: Uint8Array): Promise<boolean> {
-  bencodeDecoder ??= import('bencode').then(
+  bencodeDecoder ??= (
+    isElectron ? import('bencode') : esmImport<typeof import('bencode')>('bencode')
+  ).then(
     ({ default: bencode }) =>
       (data) =>
         bencode.decode(data)
@@ -57,7 +66,9 @@ export async function storeNamed(
   paths: readonly string[],
   onWritten: (path: string) => void
 ): Promise<Store> {
-  const { default: FsChunkStore } = await import('fs-chunk-store')
+  const { default: FsChunkStore } = await (isElectron
+    ? import('fs-chunk-store')
+    : esmImport<typeof import('fs-chunk-store')>('fs-chunk-store'))
   return class extends FsChunkStore {
     constructor(chunkLength: number, options: StoreOptions) {
       if (options.files.length !== paths.length) {

@@ -84,7 +84,10 @@ export async function runChunkedPutUpload(
         headers,
         signal: ctx.signal,
         throttle: (b) => ctx.throttleUpload(nic, b),
-        onBytesWritten: (delta) => ctx.onBytesUploaded(streamId, nic, delta)
+        onBytesWritten: (delta) => {
+          part.bytesUploaded += delta
+          ctx.onBytesUploaded(streamId, nic, delta)
+        }
       })
       throwIfBadStatus(res)
       part.etag = res.headers['etag']?.replace(/^"|"$/g, '')

@@ -346,10 +346,17 @@ async function partWorker(
     }
 
     const part = parts.find((p) => p.status === 'pending')
-    if (!part) break
+    if (!part) {
+      if (parts.some((p) => p.status === 'uploading')) {
+        await sleepAbortable(250, ctx.signal)
+        continue
+      }
+      break
+    }
 
     part.status = 'uploading'
-    let streamBytes = 0
+    const prevBytes = part.bytesUploaded
+    part.bytesUploaded = 0
     ctx.onStreamUpdate({
       id: streamId,
       interfaceId: networkId,
@@ -362,7 +369,6 @@ async function partWorker(
       status: 'uploading'
     })
 
-    const prevBytes = part.bytesUploaded
     try {
       await uploadOnePart(part, networkId, streamId)
       part.status = 'completed'
@@ -380,17 +386,18 @@ async function partWorker(
       }
       part.status = 'pending'
       part.bytesUploaded = prevBytes
-      streamBytes = 0
-      void streamBytes
       consecutiveFailures++
       ctx.noteRetry(networkId)
 
       const httpErr = error instanceof HttpUploadError ? error : null
-      const retryable =
-        isConnectionLevelError(error) || (httpErr ? httpErr.transient : false)
+      const connErr = isConnectionLevelError(error)
+      const retryable = connErr || (httpErr ? httpErr.transient : false)
+      const hasOtherNic = ctx.getEnabledNetworks().some((n) => n.id !== networkId)
+      // Fail over off a dead/unreachable NIC quickly when another NIC is available.
+      const limit = connErr && hasOtherNic ? 2 : MAX_RETRIES
 
-      if (!retryable || consecutiveFailures > MAX_RETRIES) {
-        if (httpErr && httpErr.status === 403 && ctx.getEnabledNetworks().length > 1) {
+      if (!retryable || consecutiveFailures >= limit) {
+        if (httpErr && httpErr.status === 403 && hasOtherNic) {
           ctx.markNetworkFailure(
             networkId,
             new Error(
@@ -399,7 +406,7 @@ async function partWorker(
           )
           break
         }
-        if (isConnectionLevelError(error)) {
+        if (connErr) {
           ctx.markNetworkFailure(networkId, error)
           break
         }
@@ -446,6 +453,42 @@ export function throwIfBadStatus(res: HttpResponseResult): void {
 }
 
 /**
+ * Runs a single control/metadata request across currently enabled NICs, failing over on
+ * connection-level errors so a dead primary interface does not stall multi-NIC transfers.
+ */
+export async function runWithNetworkFallback<T>(
+  ctx: UploadContext,
+  fn: (networkId: string) => Promise<T>,
+  preferredNic?: string,
+  options: { markFailedOnOtherHealthy?: boolean } = {}
+): Promise<{ result: T; networkId: string }> {
+  const enabled = ctx.getEnabledNetworks().map((n) => n.id)
+  if (enabled.length === 0) throw new Error('No enabled network available')
+  const order =
+    preferredNic && enabled.includes(preferredNic)
+      ? [preferredNic, ...enabled.filter((id) => id !== preferredNic)]
+      : enabled
+  let lastErr: unknown
+  for (let i = 0; i < order.length; i++) {
+    const nicId = order[i]
+    try {
+      const result = await fn(nicId)
+      return { result, networkId: nicId }
+    } catch (err) {
+      lastErr = err
+      if (ctx.signal.aborted || !isConnectionLevelError(err) || i === order.length - 1) {
+        throw err
+      }
+      ctx.noteRetry(nicId)
+      if (options.markFailedOnOtherHealthy) {
+        ctx.markNetworkFailure(nicId, err)
+      }
+    }
+  }
+  throw lastErr
+}
+
+/**
  * Runs multiple files concurrently across enabled NICs (least-loaded NIC assigned per file).
  * Used for sequential-per-file providers (Kaggle, GDrive, Dropbox, OneDrive, GitHub Release, batch).
  */
@@ -473,9 +516,14 @@ export async function runFilesAcrossNetworks(
       const fileIndex = fileIndices[idx]
       const currentEnabled = ctx.getEnabledNetworks()
       if (currentEnabled.length === 0) throw new Error('All networks failed or were disabled')
-      const iface = currentEnabled[nicCursor % currentEnabled.length]
+      const preferred = currentEnabled[nicCursor % currentEnabled.length].id
       nicCursor++
-      await uploadFile(fileIndex, iface.id, streamId)
+      await runWithNetworkFallback(
+        ctx,
+        (nicId) => uploadFile(fileIndex, nicId, streamId),
+        preferred,
+        { markFailedOnOtherHealthy: true }
+      )
     }
   })
   await Promise.all(workers)

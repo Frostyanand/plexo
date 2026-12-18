@@ -80,6 +80,7 @@ async function main(): Promise<void> {
   let lastActivityAt = Date.now()
   const touchActivity = (): void => {
     lastActivityAt = Date.now()
+    void coreClient.touchService()
   }
 
   let shuttingDown = false
