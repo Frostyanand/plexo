@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { runtimeApp as app } from './electronRuntime'
 import { isIP } from 'node:net'
 import type { NetworkInterfaceInfo } from '../shared/types'
 

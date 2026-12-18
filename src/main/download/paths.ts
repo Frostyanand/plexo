@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { runtimeApp as app } from '../electronRuntime'
 import { lstat, mkdir, open, rm, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { markSparse } from './sparseFile'

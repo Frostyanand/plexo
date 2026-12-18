@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app } from 'electron'
+import { runtimeApp as app } from '../electronRuntime'
 import { dataPeriodKey } from '../../shared/dataLimits'
 import { DEFAULT_SLOW_MODE_SPEED, type AppSettings, type DataLimitPeriod } from '../../shared/types'
 import { readJson, updateJson } from '../jsonFile'
@@ -42,6 +42,8 @@ const USAGE_SAVE_MS = 10_000
 export class Limits {
   private total: Bucket | null = null
   private perNetwork = new Map<string, Bucket>()
+  private uploadTotal: Bucket | null = null
+  private uploadPerNetwork = new Map<string, Bucket>()
   /** Each network's data limit and selected calendar period. */
   private dataLimits = new Map<string, number>()
   private periods = new Map<string, DataLimitPeriod>()
@@ -93,11 +95,29 @@ export class Limits {
       ? (settings.slowModeSpeed ?? DEFAULT_SLOW_MODE_SPEED)
       : settings.speedLimit
     this.total = adjust(this.total, total)
+    const uploadTotal = settings.slowMode
+      ? Math.min(
+          settings.uploadSpeedLimit ?? Infinity,
+          settings.slowModeSpeed ?? DEFAULT_SLOW_MODE_SPEED
+        )
+      : settings.uploadSpeedLimit
+    this.uploadTotal = adjust(
+      this.uploadTotal,
+      uploadTotal === Infinity ? undefined : uploadTotal
+    )
     const preferences = settings.networkPreferences ?? {}
     for (const id of new Set([...this.perNetwork.keys(), ...Object.keys(preferences)])) {
       const bucket = adjust(this.perNetwork.get(id) ?? null, preferences[id]?.speedLimit)
       if (bucket) this.perNetwork.set(id, bucket)
       else this.perNetwork.delete(id)
+    }
+    for (const id of new Set([...this.uploadPerNetwork.keys(), ...Object.keys(preferences)])) {
+      const bucket = adjust(
+        this.uploadPerNetwork.get(id) ?? null,
+        preferences[id]?.uploadSpeedLimit
+      )
+      if (bucket) this.uploadPerNetwork.set(id, bucket)
+      else this.uploadPerNetwork.delete(id)
     }
     this.dataLimits.clear()
     this.periods.clear()
@@ -126,6 +146,26 @@ export class Limits {
     return Math.max(
       this.total?.take(bytes, now) ?? 0,
       this.perNetwork.get(networkId)?.take(bytes, now) ?? 0
+    )
+  }
+
+  /** Counts `bytes` just uploaded on `networkId`, and says how many ms to pause writing for. */
+  takeUpload(networkId: string, bytes: number): number {
+    const now = Date.now()
+    this.rollPeriods(now)
+    const period = this.periods.get(networkId) ?? 'month'
+    const before = this.usage[period].bytes[networkId] ?? 0
+    for (const entry of Object.values(this.usage)) {
+      entry.bytes[networkId] = (entry.bytes[networkId] ?? 0) + bytes
+    }
+    this.saveTimer ??= setTimeout(() => void this.save(), USAGE_SAVE_MS)
+    const limit = this.dataLimits.get(networkId)
+    if (limit !== undefined && before < limit && before + bytes >= limit) {
+      setImmediate(this.onLimitReached)
+    }
+    return Math.max(
+      this.uploadTotal?.take(bytes, now) ?? 0,
+      this.uploadPerNetwork.get(networkId)?.take(bytes, now) ?? 0
     )
   }
 

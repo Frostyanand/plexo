@@ -25,6 +25,11 @@ function basicAuthorization(url: URL): string | undefined {
  * CDN), while a cookie set for a whole domain still follows a hop within it. */
 export function requestHeaders(url: URL, browser?: BrowserContext): Record<string, string> {
   const headers: Record<string, string> = { 'User-Agent': browser?.userAgent ?? USER_AGENT }
+  if (browser?.headers) {
+    for (const [k, v] of Object.entries(browser.headers)) {
+      headers[k] = v
+    }
+  }
   const authorization = basicAuthorization(url)
   if (authorization) headers['Authorization'] = authorization
   if (browser?.referer) headers['Referer'] = browser.referer
@@ -69,11 +74,19 @@ const isText = (value: unknown, unsafe = UNSAFE): value is string =>
  * fields are kept. */
 export function browserContextFrom(value: unknown): BrowserContext | null {
   if (typeof value !== 'object' || value === null) return null
-  const { cookies, referer, userAgent, name } = value as Record<string, unknown>
+  const { cookies, referer, userAgent, name, headers } = value as Record<string, unknown>
   if (!Array.isArray(cookies) || cookies.length > MAX_COOKIES) return null
   if (referer !== undefined && !(isText(referer) && /^https?:\/\//i.test(referer))) return null
   if (userAgent !== undefined && !isText(userAgent)) return null
   if (name !== undefined && !(isText(name) && name.length <= 40)) return null
+  const checkedHeaders: Record<string, string> = {}
+  if (headers !== undefined) {
+    if (typeof headers !== 'object' || headers === null || Array.isArray(headers)) return null
+    for (const [hk, hv] of Object.entries(headers as Record<string, unknown>)) {
+      if (!isText(hk, /[\x00-\x1f\x7f:\s]/) || !isText(hv)) return null
+      checkedHeaders[hk] = hv
+    }
+  }
   const checked: BrowserCookie[] = []
   for (const cookie of cookies) {
     if (typeof cookie !== 'object' || cookie === null) return null
@@ -87,6 +100,7 @@ export function browserContextFrom(value: unknown): BrowserContext | null {
     cookies: checked,
     ...(referer !== undefined && { referer }),
     ...(userAgent !== undefined && { userAgent }),
-    ...(name !== undefined && { name })
+    ...(name !== undefined && { name }),
+    ...(Object.keys(checkedHeaders).length > 0 && { headers: checkedHeaders })
   }
 }

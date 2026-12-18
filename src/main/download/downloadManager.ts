@@ -5,7 +5,14 @@ import { randomUUID } from 'node:crypto'
 import { lstat, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import type { BrowserWindow } from 'electron'
-import { app, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
+import {
+  emitHeadlessEvent,
+  runtimeApp as app,
+  runtimeNotification as Notification,
+  runtimePowerSaveBlocker as powerSaveBlocker,
+  runtimeSafeStorage as safeStorage,
+  runtimeShell as shell
+} from '../electronRuntime'
 import { scheduleWindow } from '../../shared/downloadSchedule'
 import { IpcChannels } from '../../shared/ipc-channels'
 import { taskbarProgress, type TaskbarDownload } from '../../shared/taskbarProgress'
@@ -46,7 +53,7 @@ import {
 } from '../../shared/types'
 import { mergeTrackers, normalizeTrackerUrl } from '../../shared/torrentTrackers'
 import { Limits } from '../network/limits'
-import { tMain } from '../i18n'
+import { tMain } from '../i18nRuntime'
 import { loadSettings } from '../settings'
 import type { TelegramServiceApi } from '../telegram/service'
 import { addToHistory, findInHistory, removeFromHistory } from './history'
@@ -960,6 +967,7 @@ export class DownloadManager {
   }
 
   private historyChanged(): void {
+    emitHeadlessEvent(IpcChannels.historyChanged)
     const window = this.getWindow()
     if (window && !window.isDestroyed()) window.webContents.send(IpcChannels.historyChanged)
   }
@@ -2656,13 +2664,15 @@ export class DownloadManager {
     // would put it back on screen after the renderer has already moved on.
     if (this.runtimes.get(runtime.state.id) !== runtime) return
     if (persist) this.schedulePersistence(runtime)
-    const window = this.getWindow()
-    if (!window || window.isDestroyed()) return
     if (runtime.state.status === 'paused' || runtime.state.status === 'cancelled') {
       clearSpeeds(runtime.state)
     }
+    const update = this.takeUpdate(runtime)
+    emitHeadlessEvent(IpcChannels.downloadUpdated, update)
+    const window = this.getWindow()
+    if (!window || window.isDestroyed()) return
     this.updateTaskbarProgress()
-    window.webContents.send(IpcChannels.downloadUpdated, this.takeUpdate(runtime))
+    window.webContents.send(IpcChannels.downloadUpdated, update)
   }
 
   /** What the window hasn't been sent yet: the download's state, and the work units that moved. */

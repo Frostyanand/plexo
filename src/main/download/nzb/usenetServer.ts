@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, safeStorage } from 'electron'
+import { runtimeApp as app, runtimeSafeStorage as safeStorage } from '../../electronRuntime'
 import type { UsenetServer, UsenetServerInput } from '../../../shared/types'
 import { readJson, updateJson } from '../../jsonFile'
 

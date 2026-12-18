@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app } from 'electron'
+import { isElectron, runtimeApp as app } from './electronRuntime'
 import type { Event, StackFrame } from '@sentry/electron/main'
 import { IpcChannels } from '../shared/ipc-channels'
 import type { InitialState } from '../shared/types'
@@ -63,6 +63,7 @@ function failureCode(message: string): string | undefined {
 }
 
 function configuredDsn(): string | undefined {
+  if (!isElectron) return undefined
   if (app.isPackaged) return __PLEXO_SENTRY_DSN__ || undefined
   const port = process.env.PLEXO_E2E_SENTRY_PORT
   if (port && /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {

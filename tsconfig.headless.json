@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "lib": ["ES2022", "DOM", "DOM.AsyncIterable"],
+    "outDir": "out-headless",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "sourceMap": true
+  },
+  "include": [
+    "src/shared/**/*",
+    "src/main/electronRuntime.ts",
+    "src/main/i18nRuntime.ts",
+    "src/main/jsonFile.ts",
+    "src/main/reporting.ts",
+    "src/main/settings.ts",
+    "src/main/testKnobs.ts",
+    "src/main/network/**/*",
+    "src/main/download/**/*",
+    "src/main/telegram/**/*",
+    "src/headless/**/*"
+  ],
+  "exclude": [
+    "src/main/index.ts",
+    "src/main/i18n.ts",
+    "src/main/ipc/**/*",
+    "src/main/autostart*.ts",
+    "src/main/browserBridge.ts",
+    "src/main/openLinks.ts",
+    "src/main/updater.ts"
+  ]
+}

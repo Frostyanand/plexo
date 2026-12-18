@@ -537,6 +537,8 @@ export interface NetworkPreference {
   off?: boolean
   /** Bytes a second all downloads together may take over it. */
   speedLimit?: number
+  /** Bytes a second all uploads together may send over it. */
+  uploadSpeedLimit?: number
   /** Bytes Plexo may receive in the chosen calendar period. */
   dataLimit?: number
   /** Defaults to month for existing settings. Weeks start Monday in local time. */
@@ -584,8 +586,12 @@ export interface AppSettings {
   networkPreferences?: NetworkPreferences
   /** How many downloads run at once; the rest wait in the queue. */
   downloadsAtOnce?: number
+  /** How many uploads run at once; the rest wait in the queue. */
+  uploadsAtOnce?: number
   /** Bytes a second every download together may take, over every network; unset: no limit. */
   speedLimit?: number
+  /** Bytes a second every upload together may send, over every network; unset: no limit. */
+  uploadSpeedLimit?: number
   /** While on, slowModeSpeed stands in for speedLimit: a one-click lower limit for calls. */
   slowMode?: boolean
   slowModeSpeed?: number
@@ -677,6 +683,7 @@ export interface BrowserContext {
   referer?: string
   userAgent?: string
   name?: string
+  headers?: Record<string, string>
 }
 
 export interface PendingLink {

@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app } from 'electron'
+import { runtimeApp as app } from '../electronRuntime'
 import type { FinishedDownload } from '../../shared/types'
 import { readJson, updateJson } from '../jsonFile'
 

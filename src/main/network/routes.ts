@@ -9,7 +9,7 @@ import {
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
 import { isIP, type Socket } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
-import type { Duplex } from 'node:stream'
+import type { Duplex, Readable } from 'node:stream'
 import type { IpFamily, NetworkInterfaceInfo, ProxyConfig } from '../../shared/types'
 import { connectRoute } from './deviceBinding'
 import { createProxyConnection } from './proxyTunnel'
@@ -414,6 +414,14 @@ class RoutedHttpsAgent extends HttpsAgent {
   }
 }
 
+export interface SendRequestOptions {
+  method?: string
+  headers?: Record<string, string>
+  body?: Buffer | (() => Readable)
+  signal?: AbortSignal
+  throttle?: (bytes: number) => number
+  onBytesWritten?: (delta: number, totalWritten: number) => void
+}
 export interface ResponseStart {
   req: ClientRequest
   res: IncomingMessage
@@ -485,7 +493,11 @@ export class StreamConnection {
     headers: Record<string, string>,
     signal?: AbortSignal
   ): Promise<ResponseStart> {
-    return this.send(target, headers, signal, true)
+    return this.send(target, { method: 'GET', headers, signal }, true)
+  }
+
+  sendRequest(target: URL, options: SendRequestOptions = {}): Promise<ResponseStart> {
+    return this.send(target, options, true)
   }
 
   /** Drops its sockets, in use or kept for reuse, so the next request opens a new one: they may
@@ -505,18 +517,23 @@ export class StreamConnection {
 
   private send(
     target: URL,
-    headers: Record<string, string>,
-    signal: AbortSignal | undefined,
+    reqOptions: SendRequestOptions,
     retryStale: boolean
   ): Promise<ResponseStart> {
+    const { method = 'GET', headers = {}, body, signal, throttle, onBytesWritten } = reqOptions
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(abortError())
       const secure = target.protocol === 'https:'
       const sentAt = Date.now()
       let answered = false
       let timedOut = false
+      let bodyStream: Readable | null = null
+      let throttleTimer: NodeJS.Timeout | undefined
+      let timer: NodeJS.Timeout | undefined
+      let totalWritten = 0
+
       const options: ConnectOptions = {
-        method: 'GET',
+        method,
         hostname: targetHost(target),
         port: target.port || undefined,
         path: `${target.pathname}${target.search}`,
@@ -529,28 +546,116 @@ export class StreamConnection {
         settle()
         resolve({ req, res, sentAt })
       })
-      const onAbort = (): void => void req.destroy(abortError())
-      const timer = setTimeout(() => {
-        timedOut = true
-        req.destroy(new Error('Connection stalled: no response from server'))
-      }, this.timeoutMs)
+      const onAbort = (): void => {
+        bodyStream?.destroy()
+        req.destroy(abortError())
+      }
+      const armTimer = (): void => {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => {
+          timedOut = true
+          bodyStream?.destroy()
+          req.destroy(new Error('Connection stalled: no response from server'))
+        }, this.timeoutMs)
+      }
       const settle = (): void => {
-        clearTimeout(timer)
+        if (timer) clearTimeout(timer)
+        if (throttleTimer) clearTimeout(throttleTimer)
         signal?.removeEventListener('abort', onAbort)
       }
+      armTimer()
       req.on('error', (error) => {
         if (answered) return // The response's owner handles errors from here on.
         settle()
+        bodyStream?.destroy()
         // A kept-alive socket the server closed while it sat idle only fails once used, so the
         // request gets one more go on a new socket (the retry Node documents for `reusedSocket`).
         if (retryStale && req.reusedSocket && !timedOut && !signal?.aborted) {
-          resolve(this.send(target, headers, signal, false))
+          resolve(this.send(target, reqOptions, false))
         } else {
           reject(asConnectionError(error))
         }
       })
       signal?.addEventListener('abort', onAbort, { once: true })
-      req.end()
+
+      if (!body) {
+        req.end()
+        return
+      }
+
+      if (Buffer.isBuffer(body)) {
+        const CHUNK = 64 * 1024
+        let offset = 0
+        const writeNext = (): void => {
+          if (answered || timedOut || signal?.aborted || req.destroyed) return
+          if (offset >= body.length) {
+            req.end()
+            return
+          }
+          const slice = body.subarray(offset, Math.min(offset + CHUNK, body.length))
+          offset += slice.length
+          const canContinue = req.write(slice, (err) => {
+            if (err || answered || timedOut || signal?.aborted) return
+            totalWritten += slice.length
+            onBytesWritten?.(slice.length, totalWritten)
+            armTimer()
+            const waitMs = throttle ? throttle(slice.length) : 0
+            if (waitMs > 0) {
+              throttleTimer = setTimeout(writeNext, waitMs)
+            } else if (!canContinue) {
+              req.once('drain', writeNext)
+            } else {
+              writeNext()
+            }
+          })
+        }
+        writeNext()
+        return
+      }
+
+      bodyStream = body()
+      let sourceEnded = false
+      const pump = (): void => {
+        if (answered || timedOut || signal?.aborted || req.destroyed || throttleTimer) return
+        while (true) {
+          const chunk = bodyStream!.read() as Buffer | null
+          if (!chunk) {
+            if (sourceEnded) req.end()
+            return
+          }
+          const ok = req.write(chunk, (err) => {
+            if (err || answered || timedOut || signal?.aborted) return
+            totalWritten += chunk.length
+            onBytesWritten?.(chunk.length, totalWritten)
+            armTimer()
+          })
+          const waitMs = throttle ? throttle(chunk.length) : 0
+          if (waitMs > 0) {
+            throttleTimer = setTimeout(() => {
+              throttleTimer = undefined
+              if (req.writableNeedDrain) req.once('drain', pump)
+              else pump()
+            }, waitMs)
+            return
+          }
+          if (!ok) {
+            req.once('drain', pump)
+            return
+          }
+        }
+      }
+      bodyStream.on('readable', () => {
+        if (!throttleTimer && !req.writableNeedDrain) pump()
+      })
+      bodyStream.on('end', () => {
+        sourceEnded = true
+        if (!throttleTimer) req.end()
+      })
+      bodyStream.on('error', (error) => {
+        if (answered) return
+        settle()
+        req.destroy(error)
+      })
     })
   }
 }

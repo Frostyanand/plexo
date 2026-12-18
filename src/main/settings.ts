@@ -1,6 +1,10 @@
 import { rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import { app, nativeTheme, safeStorage } from 'electron'
+import {
+  runtimeApp as app,
+  runtimeNativeTheme as nativeTheme,
+  runtimeSafeStorage as safeStorage
+} from './electronRuntime'
 import {
   DOWNLOADS_AT_ONCE,
   type AppSettings,
@@ -15,7 +19,7 @@ import { DEFAULT_DOWNLOAD_SCHEDULE, validSchedule } from '../shared/downloadSche
 import { isLocaleCode } from '../shared/i18n'
 import { carryOverDevicePreferences } from '../shared/networkPreferences'
 import { sameProxyEndpoint } from '../shared/proxy'
-import { resolveMainLanguage } from './i18n'
+import { resolveMainLanguage } from './i18nRuntime'
 
 function settingsPath(): string {
   return join(app.getPath('userData'), 'app-settings.json')
@@ -213,6 +217,7 @@ function sanitizeNetworkPreferences(parsed: unknown): NetworkPreferences {
     if (proxy) preference.proxy = proxy
     if (value.off === true) preference.off = true
     preference.speedLimit = byteCount(value.speedLimit)
+    preference.uploadSpeedLimit = byteCount(value.uploadSpeedLimit)
     preference.dataLimit = byteCount(value.dataLimit)
     if (
       value.dataLimitPeriod === 'day' ||
@@ -260,11 +265,17 @@ function sanitizeSettings(parsed: unknown): AppSettings {
   if (Number.isInteger(downloadsAtOnce) && (downloadsAtOnce as number) >= DOWNLOADS_AT_ONCE.min) {
     settings.downloadsAtOnce = Math.min(downloadsAtOnce as number, DOWNLOADS_AT_ONCE.max)
   }
+  const uploadsAtOnce = parsed.uploadsAtOnce
+  if (Number.isInteger(uploadsAtOnce) && (uploadsAtOnce as number) >= DOWNLOADS_AT_ONCE.min) {
+    settings.uploadsAtOnce = Math.min(uploadsAtOnce as number, DOWNLOADS_AT_ONCE.max)
+  }
   if (parsed.networkPreferences !== undefined) {
     settings.networkPreferences = sanitizeNetworkPreferences(parsed.networkPreferences)
   }
   const speedLimit = byteCount(parsed.speedLimit)
   if (speedLimit !== undefined) settings.speedLimit = speedLimit
+  const uploadSpeedLimit = byteCount(parsed.uploadSpeedLimit)
+  if (uploadSpeedLimit !== undefined) settings.uploadSpeedLimit = uploadSpeedLimit
   const slowModeSpeed = byteCount(parsed.slowModeSpeed)
   if (slowModeSpeed !== undefined) settings.slowModeSpeed = slowModeSpeed
   if (parsed.slowMode === true) settings.slowMode = true
