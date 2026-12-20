@@ -27,6 +27,7 @@ import {
   carryOverNetworkPreferences,
   loadLanguage,
   loadSettings,
+  networkPreferencesForWindow,
   saveSettings
 } from '../main/settings'
 import { DownloadManager } from '../main/download/downloadManager'
@@ -236,9 +237,17 @@ export class TransferService extends EventEmitter {
     return { deviceBindingSupported: supported, interfaces, sameSubnetWarnings }
   }
 
+  private redactSettings(settings: AppSettings): AppSettings {
+    if (!settings.networkPreferences) return settings
+    return {
+      ...settings,
+      networkPreferences: networkPreferencesForWindow(settings.networkPreferences)
+    }
+  }
+
   async getSettings(): Promise<AppSettings> {
     await this.ready()
-    return loadSettings()
+    return this.redactSettings(await loadSettings())
   }
 
   async updateSettings(patch: AppSettings): Promise<AppSettings> {
@@ -249,7 +258,7 @@ export class TransferService extends EventEmitter {
       this.downloads.applySettings(applied),
       this.uploads.applySettings(applied)
     ])
-    return applied
+    return this.redactSettings(applied)
   }
 
   async getNetworkUsage(): Promise<Record<string, number>> {
