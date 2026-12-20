@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 import type { RoutedHttpPool } from '../httpClient'
 import type { ProviderCapability, UploadContext, UploadPartState } from '../types'
 import {
@@ -9,6 +9,17 @@ import {
   sha256FileHex,
   throwIfBadStatus
 } from './common'
+
+async function readFirst512Bytes(localPath: string): Promise<Buffer> {
+  const fh = await open(localPath, 'r')
+  try {
+    const buf = Buffer.alloc(512)
+    const { bytesRead } = await fh.read(buf, 0, 512, 0)
+    return buf.subarray(0, bytesRead)
+  } finally {
+    await fh.close()
+  }
+}
 
 export const huggingfaceCapability: ProviderCapability = {
   id: 'huggingface',
@@ -76,7 +87,7 @@ export async function runHuggingFaceUpload(
             : f.relativePath
       const sampleBuf =
         f.sizeBytes > 0
-          ? await readFile(f.localPath).then((b) => b.subarray(0, 512)).catch(() => Buffer.alloc(0))
+          ? await readFirst512Bytes(f.localPath).catch(() => Buffer.alloc(0))
           : Buffer.alloc(0)
       return {
         path: pathInRepo,
