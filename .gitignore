@@ -11,3 +11,11 @@ downloads
 test-results
 playwright-report
 *.tsbuildinfo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.cache/
+.tmp/
+*.tmp
+__pycache__/
+*.py[cod]
